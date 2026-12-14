@@ -1,0 +1,15 @@
+{
+  "latent_dim": 16,
+  "betas": [1, 10, 20, 50, 100],
+  "seeds": [1628, 1629],
+  "epochs": 5,
+  "lr": 0.001,
+  "batch_size": 128,
+  "active_unit_threshold": 0.01,
+  "output_dir": "results/exp_d",
+  "quick": {
+    "betas": [1, 100],
+    "seeds": [1628],
+    "epochs": 2
+  }
+}
