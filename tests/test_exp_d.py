@@ -1,7 +1,6 @@
 """Tests for Experiment D helper functions using fake arrays only."""
 
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +16,8 @@ from experiments.exp_d_posterior_collapse import (
     plot_kl_per_dim,
     write_metrics_table,
 )
+
+TEST_OUTPUT_DIR = Path(__file__).resolve().parent / "test_outputs"
 
 
 class ExperimentDTests(unittest.TestCase):
@@ -55,22 +56,20 @@ class ExperimentDTests(unittest.TestCase):
         self.assertGreaterEqual(active, 0)
 
     def test_kl_plot_creates_file(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = plot_kl_per_dim(
-                self.fake_normal_kl,
-                self.fake_collapsed_kl,
-                Path(directory) / "kl_per_dim.png",
-            )
-            self.assertTrue(path.is_file())
-            self.assertGreater(path.stat().st_size, 0)
+        path = plot_kl_per_dim(
+            self.fake_normal_kl,
+            self.fake_collapsed_kl,
+            TEST_OUTPUT_DIR / "kl_per_dim.png",
+        )
+        self.assertTrue(path.is_file())
+        self.assertGreater(path.stat().st_size, 0)
 
     def test_heatmap_creates_file(self) -> None:
         history = np.vstack(
             [np.linspace(2.0, 0.0, 16) * (1 - epoch / 5) for epoch in range(5)]
         )
-        with tempfile.TemporaryDirectory() as directory:
-            path = plot_kl_heatmap(history, Path(directory) / "heatmap.png")
-            self.assertTrue(path.is_file())
+        path = plot_kl_heatmap(history, TEST_OUTPUT_DIR / "heatmap.png")
+        self.assertTrue(path.is_file())
 
     def test_beta_plot_and_metrics_table_create_files(self) -> None:
         results = [
@@ -99,16 +98,15 @@ class ExperimentDTests(unittest.TestCase):
                 "device": "cpu",
             },
         ]
-        with tempfile.TemporaryDirectory() as directory:
-            beta_path = plot_au_vs_beta(
-                results, Path(directory) / "au_vs_beta.png"
-            )
-            metrics_path = write_metrics_table(
-                results, Path(directory) / "metrics.md"
-            )
-            self.assertTrue(beta_path.is_file())
-            self.assertTrue(metrics_path.is_file())
-            self.assertIn("| β |", metrics_path.read_text(encoding="utf-8"))
+        beta_path = plot_au_vs_beta(
+            results, TEST_OUTPUT_DIR / "au_vs_beta.png"
+        )
+        metrics_path = write_metrics_table(
+            results, TEST_OUTPUT_DIR / "metrics.md"
+        )
+        self.assertTrue(beta_path.is_file())
+        self.assertTrue(metrics_path.is_file())
+        self.assertIn("| β |", metrics_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
