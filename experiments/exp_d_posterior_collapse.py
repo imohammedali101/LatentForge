@@ -37,6 +37,29 @@ def active_units_by_variance(
     return int(np.count_nonzero(values.var(axis=0) > threshold))
 
 
+def compute_kl_per_dim(
+    mu: torch.Tensor,
+    logvar: torch.Tensor,
+) -> torch.Tensor:
+    """Return mean per-dimension KL for batch-shaped posterior parameters."""
+    if mu.shape != logvar.shape or mu.ndim != 2:
+        raise ValueError("mu and logvar must have the same [batch, dimensions] shape")
+    kl_per_image_dim = -0.5 * (
+        1.0 + logvar - mu.pow(2) - logvar.exp()
+    )
+    return kl_per_image_dim.mean(dim=0)
+
+
+def _module_device(
+    model: torch.nn.Module,
+    fallback: torch.device = torch.device("cpu"),
+) -> torch.device:
+    tensor = next(model.parameters(), None)
+    if tensor is None:
+        tensor = next(model.buffers(), None)
+    return tensor.device if tensor is not None else fallback
+
+
 def _model_posterior(model: torch.nn.Module, x: torch.Tensor):
     output = model(x)
     if isinstance(output, Mapping):
@@ -62,11 +85,11 @@ def collect_posterior_stats(
     model.eval()
     mu_batches = []
     logvar_batches = []
-    device = next(model.parameters()).device
 
     with torch.no_grad():
         for batch in val_loader:
             x = batch[0] if isinstance(batch, (tuple, list)) else batch
+            device = _module_device(model, x.device)
             x = x.to(device)
             mu, logvar = _model_posterior(model, x)
             mu_batches.append(mu.detach().cpu())
@@ -77,10 +100,7 @@ def collect_posterior_stats(
 
     mu_all = torch.cat(mu_batches, dim=0)
     logvar_all = torch.cat(logvar_batches, dim=0)
-    kl_per_image_dim = -0.5 * (
-        1.0 + logvar_all - mu_all.pow(2) - logvar_all.exp()
-    )
-    kl_per_dim = kl_per_image_dim.mean(dim=0)
+    kl_per_dim = compute_kl_per_dim(mu_all, logvar_all)
     if torch.any(kl_per_dim < -1e-5):
         raise RuntimeError("computed a negative per-dimension KL")
     return mu_all, logvar_all, kl_per_dim
@@ -92,7 +112,7 @@ def plot_kl_per_dim(
     path: str | Path,
     threshold: float = 0.01,
     normal_beta: float = 1,
-    collapsed_beta: float = 50,
+    collapsed_beta: float = 100,
 ) -> Path:
     normal = np.asarray(normal_kl, dtype=np.float64)
     collapsed = np.asarray(collapsed_kl, dtype=np.float64)
@@ -129,28 +149,34 @@ def plot_recon_and_samples(
     fixed_images: int = 8,
     seed: int = 1628,
 ) -> Path:
+    decode = getattr(model, "decode", None)
+    if not callable(decode):
+        raise ValueError("model must provide decode(z) for μ reconstructions and prior samples")
+    if fixed_images < 1:
+        raise ValueError("fixed_images must be at least 1")
+    grid_size = min(fixed_images, len(images), 8)
+    if grid_size == 0:
+        raise ValueError("images must contain at least one image")
+
     model.eval()
-    device = next(model.parameters()).device
-    images = images[:fixed_images].to(device)
+    device = _module_device(model, images.device)
+    images = images[:grid_size].to(device)
 
     with torch.no_grad():
         output = model(images)
         if isinstance(output, Mapping):
-            logits = output["logits"]
             mu = output["mu"]
         else:
-            logits = output[0]
-            mu = output[1]
-        reconstructions = torch.sigmoid(logits).detach().cpu()
+            if len(output) != 3:
+                raise ValueError("model output must contain logits, mu, and logvar")
+            _, mu, _ = output
+        reconstruction_logits = decode(mu)
+        generator = torch.Generator().manual_seed(seed)
+        z = torch.randn(grid_size, mu.shape[1], generator=generator).to(device)
+        sample_logits = decode(z)
+        reconstructions = torch.sigmoid(reconstruction_logits).detach().cpu()
+        samples = torch.sigmoid(sample_logits).detach().cpu()
 
-        if hasattr(model, "decode"):
-            generator = torch.Generator(device=device).manual_seed(seed)
-            z = torch.randn(grid_size if "grid_size" in locals() else fixed_images, mu.shape[1], generator=generator, device=device)
-            samples = torch.sigmoid(model.decode(z)).detach().cpu()
-        else:
-            samples = reconstructions.clone()
-
-    grid_size = min(fixed_images, 8)
     fig, axes = plt.subplots(3, grid_size, figsize=(1.4 * grid_size, 4.8))
     for i in range(grid_size):
         axes[0, i].imshow(images[i].detach().cpu().squeeze(), cmap="gray", vmin=0, vmax=1)
@@ -198,10 +224,20 @@ def plot_au_vs_beta(
     path: str | Path,
 ) -> Path:
     rows = list(results)
-    betas = np.asarray([float(row["beta"]) for row in rows])
-    active = np.asarray([int(row["active_units"]) for row in rows])
+    if not rows:
+        raise ValueError("results must contain at least one run")
     fig, ax = plt.subplots(figsize=(7, 4))
-    ax.plot(betas, active, marker="o", linewidth=2)
+    grouped: dict[object, list[Mapping[str, object]]] = {}
+    for row in rows:
+        grouped.setdefault(row.get("seed", "all runs"), []).append(row)
+    for seed, seed_rows in grouped.items():
+        seed_rows.sort(key=lambda row: float(row["beta"]))
+        betas = [float(row["beta"]) for row in seed_rows]
+        active = [int(row["active_units"]) for row in seed_rows]
+        label = f"seed {seed}" if seed != "all runs" else None
+        ax.plot(betas, active, marker="o", linewidth=2, label=label)
+    if any("seed" in row for row in rows):
+        ax.legend()
     ax.set_xscale("log")
     ax.set_xlabel("β")
     ax.set_ylabel("active units")
