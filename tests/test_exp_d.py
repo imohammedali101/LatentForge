@@ -168,6 +168,22 @@ class ExperimentDTests(unittest.TestCase):
         )
         self.assertEqual(model.decoded_inputs[1].shape, (3, 2))
 
+    def test_recon_plot_handles_single_image(self) -> None:
+        model = FixedPosteriorModel(
+            torch.tensor([1.0, -1.0]),
+            torch.zeros(2),
+            with_decoder=True,
+        )
+        path = plot_recon_and_samples(
+            model,
+            torch.zeros(1, 1, 28, 28),
+            TEST_OUTPUT_DIR / "recon_single_image.png",
+        )
+
+        self.assertTrue(path.is_file())
+        self.assertEqual(model.decoded_inputs[0].shape, (1, 2))
+        self.assertEqual(model.decoded_inputs[1].shape, (1, 2))
+
     def test_beta_plot_and_metrics_table_create_files(self) -> None:
         results = [
             {

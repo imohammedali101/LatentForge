@@ -177,7 +177,12 @@ def plot_recon_and_samples(
         reconstructions = torch.sigmoid(reconstruction_logits).detach().cpu()
         samples = torch.sigmoid(sample_logits).detach().cpu()
 
-    fig, axes = plt.subplots(3, grid_size, figsize=(1.4 * grid_size, 4.8))
+    fig, axes = plt.subplots(
+        3,
+        grid_size,
+        figsize=(1.4 * grid_size, 4.8),
+        squeeze=False,
+    )
     for i in range(grid_size):
         axes[0, i].imshow(images[i].detach().cpu().squeeze(), cmap="gray", vmin=0, vmax=1)
         axes[1, i].imshow(reconstructions[i].reshape(28, 28), cmap="gray", vmin=0, vmax=1)
